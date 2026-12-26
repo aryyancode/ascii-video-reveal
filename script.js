@@ -2,6 +2,8 @@
 
 const ASCII = ".:-=+*x%#@";
 const DENSITY = 170;
+const BRUSH = 0.30;
+const FADE = 650;
 
 const video = document.getElementById("video");
 const canvas = document.getElementById("dotCanvas");
@@ -19,10 +21,9 @@ function fail(msg) {
 if (!gl) fail("WebGL 2 unavailable");
 
 
-// 2. CREATE ASCII TEXTURE
+// 2. ASCII TEXTURE
 
 const letters = [...ASCII];
-
 const atlas = document.createElement("canvas");
 
 atlas.width = letters.length * 48;
@@ -35,7 +36,6 @@ ctx.font = "bold 49px Arial, sans-serif";
 ctx.textAlign = "center";
 
 letters.forEach((ch, i) => {
-
     const m = ctx.measureText(ch);
 
     const y = 24 + (
@@ -43,29 +43,19 @@ letters.forEach((ch, i) => {
         m.actualBoundingBoxDescent
     ) / 2;
 
-    ctx.fillText(
-        ch,
-        i * 48 + 24,
-        y,
-        42
-    );
+    ctx.fillText(ch, i * 48 + 24, y, 42);
 });
 
 
-// 3. ASCII VERTEX SHADER
+// 3. VERTEX SHADER
 
 const vertex = `#version 300 es
-
 precision highp float;
 
 uniform sampler2D movie;
-
 uniform vec2 screenSize;
 uniform vec2 area;
 uniform vec2 grid;
-
-uniform vec3 pointer;
-
 uniform float t;
 uniform float n;
 
@@ -73,11 +63,7 @@ out vec2 uv;
 out vec3 color;
 out float tone;
 
-
-// Stable random generator
-
 float rand(float x) {
-
     vec3 p = fract(
         vec3(x) * vec3(.1031, .1030, .0973)
     );
@@ -87,123 +73,62 @@ float rand(float x) {
     return fract((p.x + p.y) * p.z);
 }
 
-
 void main() {
 
     float id = float(gl_InstanceID);
-
     float row = floor(id / grid.x);
-
     float col = mod(id, grid.x);
-
     float seed = rand(id + 17.0);
 
-
-    // ASCII grid
-
     vec2 cell = area / grid;
-
-    vec2 st = (
-        vec2(col, row) + .5
-    ) / grid;
+    vec2 st = (vec2(col, row) + .5) / grid;
 
     vec2 target =
-        (screenSize - area) * .5 +
-        st * area;
-
+        (screenSize - area) * .5 + st * area;
 
     // Multi-sample video colours
 
     vec2 h = .24 * cell / area;
-
     vec2 b = vec2(h.x, -h.y);
 
     vec3 rgb = .25 * (
-
-        textureLod(
-            movie,
-            st + h,
-            0.0
-        ).rgb +
-
-        textureLod(
-            movie,
-            st - h,
-            0.0
-        ).rgb +
-
-        textureLod(
-            movie,
-            st + b,
-            0.0
-        ).rgb +
-
-        textureLod(
-            movie,
-            st - b,
-            0.0
-        ).rgb
+        textureLod(movie, st + h, 0.0).rgb +
+        textureLod(movie, st - h, 0.0).rgb +
+        textureLod(movie, st + b, 0.0).rgb +
+        textureLod(movie, st - b, 0.0).rgb
     );
-
-
-    // Calculate luminance
 
     float light = dot(
         rgb,
         vec3(.299, .587, .114)
     );
 
-
-    // Adaptive contrast
-
-    tone = smoothstep(
-        .015,
-        .83,
-        light
-    );
-
-
-    // Select ASCII character by brightness
+    tone = smoothstep(.015, .83, light);
 
     float glyph = floor(
         sqrt(tone) * (n - 1.0) + .5
     );
 
-
     // Original video colour enhancement
     // for colour use "rgb * mix" else use "vec3(light) * mix"
+
     color = min(
         vec3(1.0),
-        vec3(light) * mix(  
+        vec3(light) * mix(
             2.4,
             1.15,
             tone
         )
     );
 
+    // Shadows
 
-    // Deep shadows
-
-    color *= smoothstep(
-        .025,
-        .15,
-        light
-    );
-
-
-    // Smooth initial appearance
-
-    color *= smoothstep(
-        0.0,
-        .28,
-        t
-    );
-
+    color *= smoothstep(.025, .15, light);
+    color *= smoothstep(0.0, .28, t);
 
     // Opening animation
 
-    float delay =
-        .42 * seed + .18 * st.x;
+    float delay = .42 * seed + .18 * st.x;
 
     float k = smoothstep(
         delay,
@@ -216,60 +141,17 @@ void main() {
         rand(id + 113.0)
     ) * screenSize;
 
-    vec2 pos = mix(
-        start,
-        target,
-        k
-    );
+    vec2 pos = mix(start, target, k);
 
-
-    // Touch interaction
-
-    float radius = min(
-        95.0,
-        min(area.x, area.y) * .28
-    );
-
-    float touch = pointer.z * (
-
-        1.0 - smoothstep(
-            .15 * radius,
-            radius,
-            distance(target, pointer.xy)
-        )
-    );
-
-
-    // Local character shuffle
-
-    float tick = floor(
-        t * 12.0 + seed
-    );
+    // Character shuffle
 
     if (k < .92) {
+        float tick = floor(t * 12.0 + seed);
 
         glyph = floor(
-            n * rand(
-                id + tick * 43.0
-            )
-        );
-
-    } else if (
-        touch > .06 + .6 * seed
-    ) {
-
-        glyph = mod(
-            glyph + 1.0 +
-            floor(
-                rand(id + tick * 71.0)
-                * (n - 1.0)
-            ),
-            n
+            n * rand(id + tick * 43.0)
         );
     }
-
-
-    // ASCII texture coordinates
 
     vec2 corner = vec2(
         gl_VertexID % 2,
@@ -281,25 +163,14 @@ void main() {
         corner.y
     );
 
-
     // Adaptive character size
 
-    float size = mix(
-        .92,
-        1.10,
-        sqrt(tone)
-    );
+    float size = mix(.92, 1.10, sqrt(tone));
 
-    vec2 q = (
-        corner - .5
-    ) * cell * size;
-
-
-    // Final position
+    vec2 q = (corner - .5) * cell * size;
 
     vec2 clip =
-        (pos + q) / screenSize
-        * 2.0 - 1.0;
+        (pos + q) / screenSize * 2.0 - 1.0;
 
     gl_Position = vec4(
         clip.x,
@@ -311,10 +182,9 @@ void main() {
 `;
 
 
-// 4. ASCII FRAGMENT SHADER
+// 4. FRAGMENT SHADER
 
 const fragment = `#version 300 es
-
 precision highp float;
 
 uniform sampler2D fontMap;
@@ -325,16 +195,9 @@ in float tone;
 
 out vec4 pixel;
 
-
 void main() {
 
-    float ink = texture(
-        fontMap,
-        uv
-    ).a;
-
-
-    // Adaptive character thickness
+    float ink = texture(fontMap, uv).a;
 
     float alpha = smoothstep(
         .20 - .19 * tone,
@@ -342,13 +205,7 @@ void main() {
         ink
     );
 
-
-    // Clean rendering without glow
-
-    pixel = vec4(
-        color,
-        alpha
-    );
+    pixel = vec4(color, alpha);
 }
 `;
 
@@ -358,35 +215,25 @@ void main() {
 const program = gl.createProgram();
 
 function attach(type, source) {
+    const shader = gl.createShader(type);
 
-    const s = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
 
-    gl.shaderSource(s, source);
-
-    gl.compileShader(s);
-
-    if (!gl.getShaderParameter(
-        s,
-        gl.COMPILE_STATUS
-    )) {
-
-        fail(gl.getShaderInfoLog(s));
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        fail(gl.getShaderInfoLog(shader));
     }
 
-    gl.attachShader(program, s);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
 }
 
 attach(gl.VERTEX_SHADER, vertex);
-
 attach(gl.FRAGMENT_SHADER, fragment);
 
 gl.linkProgram(program);
 
-if (!gl.getProgramParameter(
-    program,
-    gl.LINK_STATUS
-)) {
-
+if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     fail(gl.getProgramInfoLog(program));
 }
 
@@ -403,26 +250,17 @@ const U = name =>
     gl.getUniformLocation(program, name);
 
 const clock = U("t");
-
-const pointer = U("pointer");
-
 const tex = gl.TEXTURE_2D;
 
 gl.uniform1f(U("n"), letters.length);
-
 gl.uniform1i(U("fontMap"), 1);
-
 gl.uniform1i(U("movie"), 0);
 
 
-// 6. ASCII FONT TEXTURE
+// 6. FONT TEXTURE
 
 gl.activeTexture(gl.TEXTURE1);
-
-gl.bindTexture(
-    tex,
-    gl.createTexture()
-);
+gl.bindTexture(tex, gl.createTexture());
 
 gl.texImage2D(
     tex,
@@ -451,11 +289,7 @@ gl.texParameteri(
 // 7. VIDEO TEXTURE
 
 gl.activeTexture(gl.TEXTURE0);
-
-gl.bindTexture(
-    tex,
-    gl.createTexture()
-);
+gl.bindTexture(tex, gl.createTexture());
 
 gl.texParameteri(
     tex,
@@ -467,99 +301,51 @@ gl.texParameteri(
 // 8. RESPONSIVE LAYOUT
 
 let count = 0;
+let width = 0;
+let height = 0;
+let cols = 0;
+let rows = 0;
 
 function resize() {
-
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
 
-    if (!w || !h || !video.videoWidth) {
-        return;
-    }
+    if (!w || !h || !video.videoWidth) return;
 
-    const dpr = Math.min(
-        devicePixelRatio,
-        2
-    );
+    const dpr = Math.min(devicePixelRatio, 2);
 
     canvas.width = Math.round(w * dpr);
-
     canvas.height = Math.round(h * dpr);
 
-    gl.viewport(
-        0,
-        0,
-        canvas.width,
-        canvas.height
-    );
+    gl.viewport(0, 0, canvas.width, canvas.height);
 
     const scale = Math.min(
         w / video.videoWidth,
         h / video.videoHeight
     );
 
-    const width =
-        video.videoWidth * scale;
-
-    const height =
-        video.videoHeight * scale;
-
-
-    // ASCII character density
+    width = video.videoWidth * scale;
+    height = video.videoHeight * scale;
 
     const pitch = Math.max(
         8 / dpr,
         Math.max(width, height) / DENSITY
     );
 
-    const cols = Math.max(
-        1,
-        Math.round(width / pitch)
-    );
+    cols = Math.max(1, Math.round(width / pitch));
+    rows = Math.max(1, Math.round(height / pitch));
 
-    const rows = Math.max(
-        1,
-        Math.round(height / pitch)
-    );
-
-    gl.uniform2f(
-        U("screenSize"),
-        w,
-        h
-    );
-
-    gl.uniform2f(
-        U("area"),
-        width,
-        height
-    );
-
-    gl.uniform2f(
-        U("grid"),
-        cols,
-        rows
-    );
+    gl.uniform2f(U("screenSize"), w, h);
+    gl.uniform2f(U("area"), width, height);
+    gl.uniform2f(U("grid"), cols, rows);
 
     count = cols * rows;
+
+    resetBrush();
 }
 
 
-// 9. PARTICLE DISSOLVE + BRUSH REVEAL
-
-let finger = null;
-let x = 0;
-let y = 0;
-let power = 0;
-let until = 0;
-
-
-// Customization
-
-const BRUSH = 90;
-const FADE = 650;
-
-
-// Original video reveal layer
+// 9. ORIGINAL VIDEO REVEAL
 
 const layer = document.createElement("canvas");
 
@@ -576,80 +362,66 @@ document.body.appendChild(layer);
 
 const out = layer.getContext("2d");
 
-
-// Particle mask
-
 const mask = document.createElement("canvas");
-
 const ink = mask.getContext("2d");
+
+canvas.style.touchAction = "none";
 
 let held = null;
 let lastPoint = null;
 let frame = 0;
 
-let cols;
-let rows;
-let width;
-let height;
-
 let pixels;
 let marks;
 let seeds;
-
-
-// Match the original ASCII grid
+let edges;
 
 function setupBrush() {
+    if (!cols || !rows || !width || !height) {
+        return false;
+    }
 
-    const grid = gl.getUniform(
-        program,
-        U("grid")
-    );
-
-    if (!grid[0] || !grid[1]) return false;
-
-    const scale = Math.min(
-        canvas.clientWidth / video.videoWidth,
-        canvas.clientHeight / video.videoHeight
-    );
-
-    width = video.videoWidth * scale;
-
-    height = video.videoHeight * scale;
-
-    const dpr =
-        canvas.width / canvas.clientWidth;
+    const dpr = canvas.width / canvas.clientWidth;
 
     layer.style.width = width + "px";
-
     layer.style.height = height + "px";
 
     layer.width = Math.round(width * dpr);
-
     layer.height = Math.round(height * dpr);
 
-    cols = mask.width = grid[0];
-
-    rows = mask.height = grid[1];
+    mask.width = cols;
+    mask.height = rows;
 
     pixels = ink.createImageData(cols, rows);
 
-    marks = new Float32Array(cols * rows);
+    marks = new Float32Array(count);
+    seeds = new Float32Array(count);
+    edges = new Float32Array(count);
 
-    seeds = Float32Array.from(
-        marks,
-        () => Math.random()
-    );
+    // Precalculate organic edges
+
+    for (let j = 0; j < rows; j++) {
+        for (let i = 0; i < cols; i++) {
+            const id = j * cols + i;
+
+            seeds[id] = Math.random();
+
+            const noise =
+                .15 * Math.sin(i * .53 + j * .31) +
+                .12 * Math.cos(j * .68 - i * .24);
+
+            edges[id] = .57 + seeds[id] * .64 + noise;
+        }
+    }
 
     return true;
 }
 
 
-// Organic irregular brush
+// 10. RESPONSIVE ORGANIC BRUSH
 
 function stamp(px, py, now) {
-
-    const r = BRUSH;
+    const r = Math.min(width, height) * BRUSH;
 
     const dx = width / cols;
     const dy = height / rows;
@@ -676,36 +448,16 @@ function stamp(px, py, now) {
         Math.ceil((py + reach) / dy)
     );
 
-
     for (let j = top; j < bottom; j++) {
-
         for (let i = left; i < right; i++) {
-
             const id = j * cols + i;
 
             const a = (i + .5) * dx - px;
-
             const b = (j + .5) * dy - py;
 
+            const radius = r * edges[id];
 
-            // Natural uneven edges
-
-            const noise =
-                .15 * Math.sin(
-                    i * .53 + j * .31
-                ) +
-                .12 * Math.cos(
-                    j * .68 - i * .24
-                );
-
-            const edge =
-                .57 + seeds[id] * .64 + noise;
-
-
-            // Individual particle lifetime
-
-            if (Math.hypot(a, b) < r * edge) {
-
+            if (a * a + b * b < radius * radius) {
                 marks[id] = now + FADE * (
                     .65 + .35 * seeds[id]
                 );
@@ -715,16 +467,14 @@ function stamp(px, py, now) {
 }
 
 
-// Continuous brush movement
+// 11. CONTINUOUS BRUSH MOVEMENT
 
 function paint(e) {
-
     if (e.pointerId !== held) return;
 
     const rect = layer.getBoundingClientRect();
 
     const px = e.clientX - rect.left;
-
     const py = e.clientY - rect.top;
 
     const from = lastPoint || {
@@ -744,11 +494,7 @@ function paint(e) {
 
     const now = performance.now();
 
-
-    // Fill gaps during fast movement
-
     for (let i = 1; i <= steps; i++) {
-
         stamp(
             from.x + (px - from.x) * i / steps,
             from.y + (py - from.y) * i / steps,
@@ -756,39 +502,26 @@ function paint(e) {
         );
     }
 
-    lastPoint = {
-        x: px,
-        y: py
-    };
+    lastPoint = { x: px, y: py };
 
     if (!frame) {
-
-        frame = requestAnimationFrame(
-            drawBrush
-        );
+        frame = requestAnimationFrame(drawBrush);
     }
 }
 
 
-// Smooth particle dissolve
+// 12. PARTICLE DISSOLVE
 
 function drawBrush(now) {
-
     frame = 0;
 
     if (held !== null && lastPoint) {
-
-        stamp(
-            lastPoint.x,
-            lastPoint.y,
-            now
-        );
+        stamp(lastPoint.x, lastPoint.y, now);
     }
 
     let visible = false;
 
     for (let i = 0; i < marks.length; i++) {
-
         const p = Math.min(
             1,
             Math.max(
@@ -796,9 +529,6 @@ function drawBrush(now) {
                 (marks[i] - now) / (FADE * .45)
             )
         );
-
-
-        // Smooth recovery curve
 
         const target = p * p * (3 - 2 * p);
 
@@ -819,63 +549,32 @@ function drawBrush(now) {
 
     out.clearRect(0, 0, w, h);
 
-
-    // Reveal original moving video
-
     if (visible && video.readyState >= 2) {
-
         ink.putImageData(pixels, 0, 0);
 
         out.imageSmoothingEnabled = true;
+        out.drawImage(video, 0, 0, w, h);
 
-        out.drawImage(
-            video,
-            0,
-            0,
-            w,
-            h
-        );
-
-        out.globalCompositeOperation =
-            "destination-in";
-
+        out.globalCompositeOperation = "destination-in";
         out.imageSmoothingEnabled = false;
 
-        out.drawImage(
-            mask,
-            0,
-            0,
-            w,
-            h
-        );
+        out.drawImage(mask, 0, 0, w, h);
 
-        out.globalCompositeOperation =
-            "source-over";
+        out.globalCompositeOperation = "source-over";
     }
 
-
-    // Continue until every particle returns
-
     if (visible || held !== null) {
-
-        frame = requestAnimationFrame(
-            drawBrush
-        );
+        frame = requestAnimationFrame(drawBrush);
     }
 }
 
 
-// Mouse and smartphone interaction
+// 13. MOUSE AND TOUCH INTERACTION
 
 canvas.onpointerdown = e => {
+    if (held !== null || e.button !== 0) return;
 
-    if (held !== null || e.button !== 0) {
-        return;
-    }
-
-    if (!frame && !setupBrush()) {
-        return;
-    }
+    if (!frame && !setupBrush()) return;
 
     held = e.pointerId;
 
@@ -886,46 +585,31 @@ canvas.onpointerdown = e => {
 
 canvas.onpointermove = paint;
 
-
-// Release brush
-
 function release(e) {
-
     if (e.pointerId !== held) return;
 
     held = null;
-
     lastPoint = null;
 }
 
 canvas.onpointerup = release;
-
 canvas.onpointercancel = release;
-
 canvas.onlostpointercapture = release;
 
-
-// Reset on screen resize
-
 function resetBrush() {
-
     held = null;
-
     lastPoint = null;
 
     cancelAnimationFrame(frame);
 
     frame = 0;
-
     layer.width = 0;
 }
-
-window.addEventListener("resize", resetBrush);
 
 window.addEventListener("blur", resetBrush);
 
 
-// 10. ORIGINAL VIDEO AUDIO
+// 14. VIDEO AUDIO
 
 const button = document.createElement("button");
 
@@ -934,14 +618,11 @@ button.style.cssText = `
     right: 16px;
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     z-index: 10;
-
     background: #111c;
     color: white;
-
     padding: 10px 16px;
     border: 1px solid #ffffff45;
     border-radius: 24px;
-
     cursor: pointer;
 `;
 
@@ -949,23 +630,15 @@ button.hidden = true;
 
 document.body.appendChild(button);
 
-
 async function playVideo() {
-
     for (const muted of [false, true]) {
-
         video.muted = muted;
 
         try {
-
             await video.play();
-
             break;
-
         } catch (e) {
-
             if (e.name !== "NotAllowedError") {
-
                 fail("Cannot play video.mp4");
             }
         }
@@ -980,63 +653,32 @@ async function playVideo() {
         : "Mute";
 }
 
-
 button.onclick = () => {
-
     if (video.paused || video.muted) {
-
         return playVideo();
     }
 
     video.muted = true;
-
     button.textContent = "Unmute";
 };
 
 
-// 11. VIDEO FRAME MANAGEMENT
+// 15. VIDEO FRAME MANAGEMENT
 
 let begin;
-let previous;
-
 let last = -1;
-
 let dirty = true;
 
-
 function nextFrame() {
-
     dirty = true;
 
-    video.requestVideoFrameCallback(
-        nextFrame
-    );
+    video.requestVideoFrameCallback(nextFrame);
 }
 
 
-// 12. MAIN ANIMATION LOOP
+// 16. MAIN ANIMATION LOOP
 
 function render(now) {
-
-    const dt = (now - previous) / 1000;
-
-    previous = now;
-
-
-    // Smooth interaction recovery
-
-    const active =
-        finger !== null || now < until;
-
-    power += (
-        Number(active) - power
-    ) * (
-        1 - Math.exp(-15 * dt)
-    );
-
-
-    // Refresh video texture
-
     const changed = Math.abs(
         video.currentTime - last
     );
@@ -1047,12 +689,11 @@ function render(now) {
             dirty ||
             changed > (
                 video.requestVideoFrameCallback
-                ? .08
-                : 0
+                    ? .08
+                    : 0
             )
         )
     ) {
-
         gl.texImage2D(
             tex,
             0,
@@ -1063,29 +704,12 @@ function render(now) {
         );
 
         last = video.currentTime;
-
         dirty = false;
     }
 
-
-    // Update shader timing
-
-    gl.uniform1f(
-        clock,
-        (now - begin) / 1000
-    );
-
-    gl.uniform3f(
-        pointer,
-        x,
-        y,
-        power
-    );
+    gl.uniform1f(clock, (now - begin) / 1000);
 
     gl.clear(gl.COLOR_BUFFER_BIT);
-
-
-    // Draw ASCII characters
 
     gl.drawArraysInstanced(
         gl.TRIANGLE_STRIP,
@@ -1098,51 +722,32 @@ function render(now) {
 }
 
 
-// 13. SYNCHRONIZED PLAYBACK
+// 17. SYNCHRONIZED PLAYBACK
 
 video.loop = true;
-
 video.playsInline = true;
 
 video.onerror = () => {
-
     fail("Cannot load video.mp4");
 };
 
-
 video.addEventListener("playing", () => {
-
     resize();
 
-    window.addEventListener(
-        "resize",
-        resize
-    );
+    window.addEventListener("resize", resize);
 
     if (video.requestVideoFrameCallback) {
-
-        video.requestVideoFrameCallback(
-            nextFrame
-        );
+        video.requestVideoFrameCallback(nextFrame);
     }
 
     requestAnimationFrame(now => {
-
-        begin = previous = now;
-
+        begin = now;
         render(now);
     });
-
 }, { once: true });
 
-
-// 14. START VIDEO
-
 if (video.error) {
-
     video.onerror();
-
 } else {
-
     playVideo();
 }
